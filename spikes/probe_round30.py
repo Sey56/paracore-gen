@@ -57,8 +57,8 @@ flat = " ".join(out.split())
 verdict("R2a. failure is reported",
         "deliberate failure" in flat,
         flat[:120])
-verdict("R2b. the committed part is REPORTED, not silently undone",
-        "PARTIAL RESULT" in flat and "STILL IN THE MODEL" in flat,
+verdict("R2b. committed work is REPORTED, not silently undone",
+        "COMMITTED WORK REMAINS" in flat and "STILL IN THE MODEL" in flat,
         flat[:200])
 
 # Verify the write is STILL there: a Transact is all-or-nothing on its OWN.
