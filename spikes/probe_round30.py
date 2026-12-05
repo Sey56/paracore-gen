@@ -2,9 +2,16 @@
 """
 Probe ROUND 30 — the three fixes from this round:
   1. Runtime error line numbers (WithEmitDebugInformation + DescribeRuntimeLocation)
-  2. All-or-nothing transaction envelope (ScriptRunScope)
+  2. A failed run REPORTS what it already committed (the Tx ledger), on both channels
   3. Transaction granularity advisory on the REPL path (TransactionGranularityAdvisory)
   Plus: the double-wrap "Did you mean" fix.
+
+⚠ R2 was rewritten 2026-12-05. It used to assert that the REPL's all-or-nothing envelope
+  rolled a failed snippet's writes back. That envelope was retired the same day
+  (`paracore/.workbuddy-ai/memory/RETIRED.md` R17): a Transact is the all-or-nothing unit,
+  and one script must behave the same on the REPL and in a gallery. R2 now asserts that the
+  committed write SURVIVES and is REPORTED — and restores the door's Comments itself, since
+  nothing rolls it back any more.
 """
 import sys, os, re, json
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__))))
@@ -31,15 +38,16 @@ verdict("R1b. the error type is still there",
         "divide by zero" in flat.lower(),
         flat[:120])
 
-print("\n=== R2. All-or-nothing envelope ===")
-# First snapshot the door's Comments
+print("\n=== R2. A failed run REPORTS its committed writes ===")
+# First snapshot the door's Comments — this probe now has to restore it itself.
 snap = run(r'''
 var d = GetElements<FamilyInstance>("Doors").FirstOrDefault();
 return d == null ? "NO DOORS" : d.GetStr("Comments");
 ''', 'R2 snapshot')
-print("  door Comments before:", repr(snap.strip())[:60])
+original = snap.strip()
+print("  door Comments before:", repr(original)[:60])
 
-# Write + throw — the envelope MUST roll back
+# Write + throw — the Transact commits on its own, and the ledger must say so.
 out = run(r'''
 var d = GetElements<FamilyInstance>("Doors").FirstOrDefault();
 d.SetVal("Comments", "ENVELOPE-TEST");
@@ -49,19 +57,26 @@ flat = " ".join(out.split())
 verdict("R2a. failure is reported",
         "deliberate failure" in flat,
         flat[:120])
-verdict("R2b. rollback is announced",
-        "ROLLED BACK" in flat or "rolled back" in flat.lower(),
-        flat[:160])
+verdict("R2b. the committed part is REPORTED, not silently undone",
+        "PARTIAL RESULT" in flat and "STILL IN THE MODEL" in flat,
+        flat[:200])
 
-# Verify the write was undone
+# Verify the write is STILL there: a Transact is all-or-nothing on its OWN.
 after = run(r'''
 var d = GetElements<FamilyInstance>("Doors").FirstOrDefault();
 return d == null ? "NO DOORS" : d.GetStr("Comments");
 ''', 'R2 verify')
 print("  door Comments after:", repr(after.strip())[:60])
-verdict("R2c. the write was undone (Comments restored)",
-        "ENVELOPE-TEST" not in after,
-        f"before={snap.strip()[:30]} after={after.strip()[:30]}")
+verdict("R2c. the committed write survived the failure",
+        "ENVELOPE-TEST" in after,
+        f"before={original[:30]} after={after.strip()[:30]}")
+
+# ⚠ Restore explicitly. There is no envelope now, so a failing verdict above must not leave
+#   "ENVELOPE-TEST" on a real door in the operator's model.
+if original and original != "NO DOORS":
+    restore = ('var d = GetElements<FamilyInstance>("Doors").FirstOrDefault();\n'
+               'if (d != null) d.SetVal("Comments", ' + json.dumps(original) + ');')
+    run(restore, 'R2 restore')
 
 print("\n=== R3. Transaction granularity advisory on REPL path ===")
 out = run(r'''
