@@ -90,7 +90,7 @@ FORBIDDEN_TOOL = "pick_object"
 #
 #   A server NOT listed here is treated as ABLE to execute, i.e. the ban is REQUIRED. That is
 #   deliberate: fail closed. A new server must come here and say why it is exempt.
-CANNOT_EXECUTE = {"paracore-takeoff"}
+CANNOT_EXECUTE = {"paras-takeoff"}
 
 # What proves a server can run agent-authored code. If any is present the ban is required.
 EXECUTOR_TOOLS = ("_execute_dynamic_query", "run_tool", "preview_tool", "dry_run")
