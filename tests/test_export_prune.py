@@ -152,3 +152,70 @@ class TestViewNameResolution:
         snippet = tools._export_view_tags_snippet("C:/tmp/shot", self.NAME, 1200)
         assert "__v.ViewTemplateId != null && __v.ViewTemplateId.Value != -1" in snippet
         assert "catch { if (__tpl) __locked++; }" in snippet
+
+    def test_a_missing_name_lists_the_views_that_do_exist(self):
+        """2026-12-15, live finding: the tool description promises the error lists the views
+        that do exist, but the resolver threw a bare "no view named 'X'". The hint is now
+        part of the resolver, and it must be DECLARED BEFORE the throw that calls it —
+        Roslyn scripting hoists a local `Func` variable as null when a statement above its
+        declaration line invokes it (measured: "Object reference not set…")."""
+        snippet = tools._view_resolve_snippet("NOPE_VIEW")
+        assert "__export_view_hint()" in snippet
+        assert "Exportable views include:" in snippet
+        assert "__shown.Count == 0" in snippet          # the empty-document branch
+        decl = snippet.index("Func<string> __export_view_hint")
+        first_call = snippet.index("__export_view_hint()")
+        assert decl < first_call, "the hint must be declared before the throw that calls it"
+
+    def test_a_view_template_name_is_named_as_a_template_not_missing(self):
+        """A template's name is not a view name; saying "no view named 'L2 - Brick'" was the
+        wrong diagnosis when the name exists as a template. Templates are still never offered
+        in the hint list (the list filter keeps `!c.IsTemplate`)."""
+        snippet = tools._view_resolve_snippet("L2 - Brick")
+        assert "view TEMPLATE" in snippet
+        assert "c.IsTemplate && c.Name.Equals(__vname" in snippet
+
+    def test_the_hint_offers_sheets_only_when_there_are_no_other_views(self):
+        """Measured on ForTesting.rvt: the first 24 alphabetical exportable views were ALL
+        DrawingSheets, so {3D} (the default 3D view) was cut off by the cap. Sheets are
+        filtered out of the suggestion list unless nothing else exists."""
+        snippet = tools._export_view_hint_snippet()
+        assert "ViewType.DrawingSheet" in snippet
+        assert "__noSheets.Count > 0 ? __noSheets : new List<View>(__views)" in snippet
+        assert "__active" in snippet and "__ordered.Insert(0, __active)" in snippet
+
+
+class TestViewKindResolution:
+    """The by-kind path added after the first live review. Its generated C# is emitted
+    by Python f-strings, so a mis-escaped quote compiles in Python and silently produces
+    a BROKEN error message (or an ExportImage call that ignores the resolved view)."""
+
+    def test_the_kind_error_messages_keep_their_quotes(self):
+        snippet = tools._view_resolve_snippet("", "3D")
+        assert '"export_view: no view of kind \'" + __vkind + "\'.' in snippet
+        assert '" views are of kind \'" + __vkind + "\': "' in snippet
+        assert 'Select(c => "\'" + c.Name + "\'")' in snippet
+        assert "no view of kind  + __vkind" not in snippet   # the mangled form
+
+    def test_a_kind_resolution_passes_the_resolved_view_to_exportimage(self):
+        """Without this, `view_kind="3D"` with no `view_name` passed `null` and
+        ExportImage silently exported the ACTIVE view instead of the requested kind."""
+        for snippet in (tools._export_view_snippet("C:/tmp/shot", "", 1200, True, "3D"),
+                        tools._export_view_tags_snippet("C:/tmp/shot", "", 1200, "3D")):
+            call = [line for line in snippet.splitlines() if "var __shot = ExportImage(" in line]
+            assert len(call) == 1, snippet
+            assert '__v.Name + " (" + __v.ViewType + ")"' in call[0], call[0]
+            assert ", null," not in call[0], call[0]
+
+    def test_no_kind_and_no_name_still_exports_the_active_view(self):
+        for snippet in (tools._export_view_snippet("C:/tmp/shot", "", 1200, True),
+                        tools._export_view_tags_snippet("C:/tmp/shot", "", 1200)):
+            assert ", null," in snippet
+
+    def test_a_name_narrows_the_views_of_a_kind(self):
+        """The tool description says to pass view_name when a kind is ambiguous; the
+        kind branch used to ignore view_name entirely, so that advice could not work."""
+        snippet = tools._view_resolve_snippet("Level 1", "FloorPlan")
+        assert "__vname.Length > 0" in snippet
+        assert "__km = __kn" in snippet
+        assert "c.Name.Equals(__vname, StringComparison.OrdinalIgnoreCase)" in snippet

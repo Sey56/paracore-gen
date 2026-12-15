@@ -49,9 +49,26 @@ METHOD_SKILLS = [
 
 # A few of them, read for CONTENT — proves the bundle served the right TEXT, not just the URI.
 SKILLS_TO_READ = {
-    "skill://query-filter/SKILL.md": ["GetElements", "WhereParam"],
-    "skill://write-modify/SKILL.md": ["SetVal", "Transact"],
-    "skill://display-visualize/SKILL.md": ["export_view(", "annotations"],
+    "skill://query-filter/SKILL.md": [
+        "GetElements", "WhereParam",
+        # 2026-12-15 pipeline redesign — the served skill must teach the new semantics.
+        "filtering history",
+        "⊘",
+    ],
+    "skill://write-modify/SKILL.md": [
+        "SetVal", "Transact",
+        "Single and bulk `.Delete()` obey the same skip rule",
+        # No per-element text inside a transaction; one summary outside it.
+        "No text inside a transaction",
+        "one consolidated write-summary line per submission",
+    ],
+    "skill://display-visualize/SKILL.md": [
+        "export_view(", "annotations",
+        # 2026-12-15: the agent-facing fix must be in the BUNDLE, not just the source.
+        'export_view(view_kind="3D")',
+        'ExportView(@"C://tmp//plan", kind: "FloorPlan")',
+        "A wrong name comes back as an error that lists the exportable views grouped by",
+    ],
     "skill://materials-units/SKILL.md": ["InputUnit", "OutputUnit"],
 }
 
@@ -70,10 +87,19 @@ SPECIALIST_SKILLS = [
 #   moved to MUST_NOT_CONTAIN. A probe that keeps asserting a replaced contract reports a
 #   correct product as broken.
 TOOL_DESC_MUST_CONTAIN = {
-    "export_view": ["annotations", '"tags"', '"model"', "datum"],
+    "export_view": ["annotations", '"tags"', '"model"', "datum",
+                    "view_kind", "the active view first, then the first 24 names"],
 }
 TOOL_DESC_MUST_NOT_CONTAIN = {
-    "export_view": ["A plan view is unaffected", "hideAnnotation: false", "SUPPRESSED"],
+    # "3D View - {3D}" is the exported FILE name, not a view — copying it as view_name fails.
+    "export_view": ["A plan view is unaffected", "hideAnnotation: false", "SUPPRESSED",
+                    'e.g. "3D View - {3D}" or "Level 1"'],
+}
+SKILLS_MUST_NOT_CONTAIN = {
+    "skill://display-visualize/SKILL.md": [
+        'ExportImage(@"C://tmp//plan", kind: "FloorPlan")',
+        "FORBIDDEN — dumps every parameter as a column",
+    ],
 }
 
 # Behavioural: the compile-error annotator. Needs Revit reachable; degrades to SKIP if not.
@@ -145,12 +171,18 @@ def main():
     print("\n== tools/list ==")
     send(proc, {"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
     resp = wait_for(msgs, 2)
-    names, descs = [], {}
+    names, descs, tool_defs = [], {}, {}
     if resp:
         for t in resp.get("result", {}).get("tools", []):
             names.append(t.get("name"))
             descs[t.get("name")] = t.get("description") or ""
+            tool_defs[t.get("name")] = t
     print(f"  tools ({len(names)}): {sorted(names)}")
+    # The new `view_kind` ARGUMENT must reach the client, not just the docstring: a
+    # description that promises a parameter the schema does not offer is a broken tool.
+    schema = (tool_defs.get("export_view", {}).get("inputSchema") or {}).get("properties") or {}
+    check("export_view exposes the view_kind argument", "view_kind" in schema,
+          f"properties={sorted(schema)}")
     for t in EXPECT_TOOLS:
         check(f"tool '{t}' is exposed", t in names)
 
@@ -182,6 +214,8 @@ def main():
         check(f"{uri} served", bool(text), f"len={len(text)}")
         for p in phrases:
             check(f"  contains {p!r}", p in text)
+        for p in SKILLS_MUST_NOT_CONTAIN.get(uri, []):
+            check(f"  does NOT contain {p!r}", p not in text)
 
     # ── resources/list — the SKILL SET itself, asserted two-sided ──────────────
     # ⚠ Reading a skill proves its TEXT; it cannot prove WHICH skills exist. Only a

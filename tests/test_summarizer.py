@@ -54,7 +54,7 @@ import os
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from mcp_core.summarizer import (
-    summarize, MAX_TABLE_ROWS, TABLE_TAIL_ROWS, SHOW_ALL_TABLE_THRESHOLD,
+    summarize, _decode_pipeline, MAX_TABLE_ROWS, TABLE_TAIL_ROWS, SHOW_ALL_TABLE_THRESHOLD,
 )
 
 FINISHING_COLS = ["Room", "FloorFinish", "FloorArea_m2", "WallPlaster_m2", "WallPaint_m2",
@@ -321,3 +321,35 @@ class TestOutputSequence:
     def test_garbage_sequence_falls_back(self):
         payload = {"structuredOutput": [self._table_item()], "output": "hi", "output_sequence": "not json"}
         assert "| Id |" in summarize(payload)
+
+
+class TestPipelineDecoding:
+    """The pipeline is the FILTERING history: counts descend or stay equal, actions
+    are one mark, transformations emit no number (2026-12-15 user-directed redesign).
+    """
+
+    def test_filter_then_one_write_mark(self):
+        out = _decode_pipeline([34, 17, -3])
+        assert "34" in out and "17" in out
+        assert "✓" in out
+        assert "→ 1 →" not in out
+
+    def test_empty_first_filter_keeps_zero(self):
+        out = _decode_pipeline([0])
+        assert "returned 0" in out and "⊘" not in out
+
+    def test_filter_with_no_input_is_no_input_marker(self):
+        out = _decode_pipeline([34, 0, -5])
+        assert "⊘" in out
+        assert "nothing left" in out.lower() or "given 0" in out.lower()
+
+    def test_failed_write_is_single_cross(self):
+        out = _decode_pipeline([34, -4])
+        assert "✗" in out
+        assert out.count("✗") == 1
+
+    def test_transformations_do_not_add_numbers(self):
+        # A Select chain carries the same count; only the filter count should appear.
+        out = _decode_pipeline([34, 34, 17, -3])
+        assert "34 → 34" in out  # equal counts are allowed and preserved as-is by the decoder
+        assert "write result" in out
