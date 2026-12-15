@@ -238,11 +238,11 @@ class TestProductionWireShape:
             assert col in t
 
 
-# ── E. NUMBER RENDERING — the noise, and the total that must agree ────────
-# ⚠ Found by the pre-release review (round 5): a GetNum column of nine identical
-#   3 m walls rendered as `3` on the first row and `3.0000000000000004` on the other
-#   eight. The number was right; the RENDERING made one wall look different from its
-#   eight neighbours. The same `%g` fix also has to keep a genuinely precise value.
+# ── E. NUMBER RENDERING — no hidden cut, so the cell equals the accessor ───
+# ⚠ 2026-12-15: cells used to be rendered with `%.12g`, which cut a real
+#   47.26484394764086 to 47.2648439476. That is a precision the caller never asked
+#   for and cannot re-derive. Now a cell shows exactly the value the engine sent;
+#   rounding belongs to the accessor via `decimals`, not to the renderer.
 class TestNumberRendering:
     def _cell(self, out, needle):
         for line in out.splitlines():
@@ -250,30 +250,29 @@ class TestNumberRendering:
                 return line
         return ""
 
-    def test_binary_float_noise_is_rendered_away(self):
+    def test_full_precision_is_rendered_without_a_hidden_cut(self):
         payload = {"structuredOutput": [{"type": "table", "title": "T", "data": [
-            {"Id": 1, "H": 3.0000000000000004},
-            {"Id": 2, "H": 3},
+            {"Id": 1, "Area": 47.26484394764086},
         ]}]}
         out = summarize(payload)
-        assert "3.0000000000000004" not in out
-        # Both rows must read the SAME — that is the whole point.
-        assert "| 1 | 3 |" in out
-        assert "| 2 | 3 |" in out
+        assert "47.26484394764086" in out
+        assert "47.2648439476 " not in out
 
-    def test_a_precise_value_is_not_rounded_away(self):
+    def test_float_noise_is_shown_faithfully_not_silently_cut(self):
+        # A unit round-trip can leave this artifact. It is shown, not disguised —
+        # the caller asks for decimals at the source when it wants a tidy column.
         payload = {"structuredOutput": [{"type": "table", "title": "T", "data": [
-            {"Id": 1, "Area": 14.5234567891},
+            {"Id": 1, "H": 3.0000000000000004},
         ]}]}
-        assert "14.5234567891" in summarize(payload)
+        assert "3.0000000000000004" in summarize(payload)
 
-    def test_int_and_float_of_the_same_value_render_alike(self):
+    def test_int_and_float_render_by_their_own_type(self):
         payload = {"structuredOutput": [{"type": "table", "title": "T", "data": [
             {"Id": 1, "L": 2},
             {"Id": 2, "L": 2.0},
         ]}]}
         out = summarize(payload)
-        assert "| 1 | 2 |" in out and "| 2 | 2 |" in out
+        assert "| 1 | 2 |" in out and "| 2 | 2.0 |" in out
 
     def test_totals_agree_with_the_rows_they_summarise(self):
         # 55 x 0.1234 = 6.787. A `%.2f` total printed 6.79 — a number the caller cannot
@@ -288,3 +287,37 @@ class TestNumberRendering:
             {"Id": 1, "H": float("nan")},
         ]}]}
         assert "nan" in summarize(payload)
+
+
+class TestOutputSequence:
+    """2026-12-15: Println and tables come back in the order the engine recorded."""
+
+    def _table_item(self):
+        return {"type": "table", "title": "", "data": [{"Id": 1, "Area (m²)": 3.406}]}
+
+    def test_text_table_text_interleaves(self):
+        payload = {
+            "structuredOutput": [self._table_item()],
+            "output": "before\nafter",
+            "output_sequence": json.dumps([["text", "before"], ["structured", 0], ["text", "after"]]),
+        }
+        out = summarize(payload)
+        assert out.index("before") < out.index("| Id | Area (m²) |") < out.index("after")
+
+    def test_table_then_text(self):
+        payload = {
+            "structuredOutput": [self._table_item()],
+            "output": "done",
+            "output_sequence": json.dumps([["structured", 0], ["text", "done"]]),
+        }
+        out = summarize(payload)
+        assert out.index("| Id |") < out.index("done")
+
+    def test_missing_sequence_keeps_text_first(self):
+        payload = {"structuredOutput": [self._table_item()], "output": "before\nafter"}
+        out = summarize(payload)
+        assert out.index("after") < out.index("| Id |")
+
+    def test_garbage_sequence_falls_back(self):
+        payload = {"structuredOutput": [self._table_item()], "output": "hi", "output_sequence": "not json"}
+        assert "| Id |" in summarize(payload)
