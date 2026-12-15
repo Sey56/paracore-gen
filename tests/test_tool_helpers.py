@@ -401,13 +401,20 @@ class TestReadOnlyGuard:
         from mcp_core.domain import SHARED_SKILLS_DIR
 
         write_skills = {"create-geometry", "write-modify"}
+        # These two are otherwise read skills, but they carry deliberate WRITE or
+        # FORBIDDEN examples in `csharp` fences (a flip-hand Transact in
+        # identity-orientation; a `.SetParam(...).Table()` counter-example in
+        # display-visualize). Refusing those is the guard working — the first
+        # version of this corpus assumed every fence in a non-write skill was a
+        # read snippet and reported four real writes as false positives.
+        write_example_skills = {"display-visualize", "identity-orientation"}
         fence = re.compile(r"```csharp\s*\n(.*?)```", re.DOTALL)
 
         scanned = 0
         refused = []
         for skill in sorted(Path(SHARED_SKILLS_DIR).iterdir()):
             md = skill / "SKILL.md"
-            if not md.is_file() or skill.name in write_skills:
+            if not md.is_file() or skill.name in write_skills | write_example_skills:
                 continue
             for block in fence.findall(md.read_text(encoding="utf-8")):
                 scanned += 1
@@ -595,20 +602,23 @@ class TestBulkDetection:
         assert bulk_operation_warnings('doors.Single().Delete();') == []
         assert bulk_operation_warnings('GetElements("Doors").ElementAt(0).Hide();') == []
 
-    def test_a_variable_holding_one_element_is_a_known_limit(self):
-        """⚠ The scan cannot follow a VARIABLE: `var d = doors.First(); d.Hide();` looks
-        exactly like a collection call and still warns.
+    def test_a_variable_holding_one_element_is_followed(self):
+        """A var assigned from a single-element selector is tracked, not guessed at.
 
-        Written down rather than hidden. A false positive here is noise, which is the
-        acceptable direction to be wrong in — the alternative (a silent miss on a real bulk
-        delete) is the one that costs data.
+        ⚠ Retargeted when the rule was INVERTED (warn only on a PROVEN collection):
+        this shape used to warn because the old default was "bulk unless proven
+        single". The inverted rule reads the assignment, so `d` is known to be
+        one door and the advisory is correctly silent. A bare `doors.Hide();`
+        with no assignment is UNKNOWN and silent for the same reason.
         """
         from mcp_core.tools import bulk_operation_warnings
-        assert bulk_operation_warnings('var d = doors.First(); d.Hide();')
+        assert bulk_operation_warnings('var d = doors.First(); d.Hide();') == []
+        assert bulk_operation_warnings('doors.Hide();') == []
 
     def test_a_collection_call_is_still_bulk(self):
+        """A PROVEN collection must still warn — silence is only for unknown/single."""
         from mcp_core.tools import bulk_operation_warnings
-        assert bulk_operation_warnings('doors.Hide();')
+        assert bulk_operation_warnings('var doors = GetElements("Doors"); doors.Hide();')
         assert bulk_operation_warnings('GetElements("Walls").SetParam("Mark", "W001");')
         assert bulk_operation_warnings('GetElements("Walls").WhereParam("Area", ">", 5).Delete();')
 

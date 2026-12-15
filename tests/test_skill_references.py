@@ -181,6 +181,21 @@ class TestLiveInstructions:
         )
         assert "GENERALIST" in live
 
+    def test_the_reflection_boundary_is_stated_up_front(self):
+        """The agent must be TOLD the boundary, not discover it by hitting it.
+
+        Agents were spending calls on `x.GetType().Name`, then walking the whole
+        reflection family (Activator, GetMethod, .Assembly ...) before landing on
+        a typed check. The refusal was reactive — a hint after the failed call —
+        so the wasted calls were the normal path. Pin that the boundary and its
+        supported alternatives are in the handshake string every session reads.
+        """
+        live = self._live()
+        assert "GetType().Name" in live, "the refused call is not named up front"
+        assert "REFLECTION IS NOT AVAILABLE" in live, "the boundary is not stated"
+        assert "GetTypeStr" in live, "the type-only parameter route is missing"
+        assert "NativeProperties" in live, "the discovery route is missing"
+
     def test_no_foreign_product_in_the_live_instructions(self):
         live = self._live().lower()
         for foreign in FOREIGN_PRODUCTS:

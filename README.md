@@ -36,6 +36,26 @@ The server runs C# inside Revit. Revit asks for approval of agent code once per 
 | `get_globals` | Globals available to a snippet |
 | `list_skills`, `read_skill` | Method guides for the assistant |
 
+## Safety and boundaries
+
+Read this once; it decides what an assistant can and cannot do with your model.
+
+**The scan is a FILTER, not a sandbox.** It refuses obvious dangerous calls before
+anything runs, but the real boundary is the engine: every exploration snippet runs
+inside a transaction group that is always rolled back, so a model write reached by
+another route is discarded. That is the boundary; this list is the filter.
+
+**Approval is once per Revit session, not once per snippet.** Revit asks you to
+approve agent code when the session starts. That prompt is a decision, not a second line of defence — the sandbox is the thing that protects the model without a human in the loop.
+
+**File access is channel-scoped.** On the REPL entry point the rules are tighter. A snippet cannot name `System.IO` at all; reads and writes go through `ScriptApi.Files`, whose every path
+is checked at run time against `Files.Root`. `execute_script` still has full file access because an installed tool — a gallery tool — legitimately reads and writes
+its own CSV; the REPL entry point's list is not applied there.
+
+**Reflection is unavailable.** A snippet cannot use `Type.GetType`, `Activator`,
+`GetMethod`, `.Assembly` or `x.GetType().Name`. Use typed checks and the Paracore
+extension methods instead: `GetStr`, `GetNum`, `GetTypeStr`, `GetElements<T>`.
+
 ## Build from source
 
 Requirements: Python 3.12, uv, Inno Setup 6, and sibling checkouts of `paracore` and `paracore-mcp-core` (override with `PARACORE_MCP_CORE` and `PARACORE_WIRE_DIR`).

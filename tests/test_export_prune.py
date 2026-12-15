@@ -109,3 +109,46 @@ class TestExportPrune:
 
     def test_the_window_is_a_week(self):
         assert tools._VIEW_EXPORT_KEEP_DAYS == 7
+
+
+class TestViewNameResolution:
+    """A "Name (ViewType)" input must survive the round trip into ExportImage.
+
+    ⚠ ExportImage takes a NAME, not the resolved View object, and resolves it AGAIN.
+      Passing the bare `__v.Name` throws on exactly the duplicate-name case this input
+      exists to disambiguate. Pin the canonical form so it cannot silently revert.
+    """
+    NAME = "02 - Ground Floor Plan (Floor Plan)"
+
+    def _assert_canonical_call(self, snippet):
+        call = [line for line in snippet.splitlines()
+                if "var __shot = ExportImage(" in line]
+        assert len(call) == 1, snippet
+        assert '__v.Name + " (" + __v.ViewType + ")"' in call[0], call[0]
+        assert ", __v.Name," not in call[0], call[0]   # bare name would re-resolve ambiguously
+
+    def test_model_path_passes_the_canonical_name(self):
+        self._assert_canonical_call(
+            tools._export_view_snippet("C:/tmp/shot", self.NAME, 1200, True))
+
+    def test_tags_path_passes_the_canonical_name(self):
+        self._assert_canonical_call(
+            tools._export_view_tags_snippet("C:/tmp/shot", self.NAME, 1200))
+
+    def test_an_omitted_name_still_exports_the_active_view(self):
+        snippet = tools._export_view_snippet("C:/tmp/shot", "", 1200, True)
+        assert ", null," in snippet
+
+    def test_resolver_prefers_the_full_name_and_refuses_an_ambiguous_bare_name(self):
+        snippet = tools._view_resolve_snippet(self.NAME)
+        assert '(c.Name + " (" + c.ViewType + ")")' in snippet
+        assert "OrdinalIgnoreCase" in snippet
+        assert "__m.Count > 1" in snippet
+
+    def test_tags_path_counts_template_refusals(self):
+        """⚠ Measured live: a template makes SetCategoryHidden THROW for every annotation
+        category; it does not silently read back as visible. Counting only the read-back
+        mismatch returned a clean image with dimensions still in it."""
+        snippet = tools._export_view_tags_snippet("C:/tmp/shot", self.NAME, 1200)
+        assert "__v.ViewTemplateId != null && __v.ViewTemplateId.Value != -1" in snippet
+        assert "catch { if (__tpl) __locked++; }" in snippet
